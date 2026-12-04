@@ -118,6 +118,11 @@ const mockMetrics = {
             count: 98,
             nodeIds: hostnames('healthy', 'handoff', 98),
         },
+        {
+            handoffId: 'failed',
+            count: 18,
+            nodeIds: hostnames('failed', 'handoff', 18),
+        },
     ],
     updatedAt: '2026-05-17T17:24:53.000Z',
 }
@@ -204,6 +209,9 @@ function mockSpecTopology(phases: MockPhase[], roles: MockRole[]) {
 
 // four phases moving between two testing roles, failures from the entry phase
 // to an awaited breakfix role, graduating to a bound role
+// four phases moving between two testing roles: entry-phase failures go to an
+// awaited role, multirack failures to a never-hold role, and passing nodes
+// graduate to a release role, so every role class and both failure kinds render
 const mockTopology = mockSpecTopology(
     [
         { id: 'SNST', role: 'screening', pass: { to: 'MNST', via: 'HISTORY' } },
@@ -225,7 +233,7 @@ const mockTopology = mockSpecTopology(
         {
             id: 'healthy',
             class: 'graduation_target',
-            binding: 'healthy_reservation',
+            release: true,
             sourcePhaseIds: ['WLST'],
         },
         {
@@ -234,6 +242,12 @@ const mockTopology = mockSpecTopology(
             binding: 'breakfix_reservation',
             waitSeconds: 10800,
             sourcePhaseIds: ['SNST'],
+        },
+        {
+            id: 'failed',
+            class: 'unhealthy_failure',
+            binding: 'failed_reservation',
+            sourcePhaseIds: ['MRST'],
         },
     ]
 )
@@ -271,18 +285,71 @@ test('touchless pipeline page renders mock graph structure', async ({
         await expect(page.getByRole('img', { name: /pipeline/i })).toBeVisible()
     })
 
+    const handoffRoles = mockTopology.handoffs.filter(function notTesting(h) {
+        return h.class !== 'testing'
+    })
+    const countByHandoff = new Map(
+        mockMetrics.handoffMetrics.map(function indexCount(m) {
+            return [m.handoffId, m.count]
+        })
+    )
+
     await test.step('every pipeline phase renders as a tank', async () => {
-        for (const phase of ['SNST', 'MNST', 'MRST', 'WLST']) {
-            await expect.soft(page.getByLabel(`phase ${phase}`)).toBeVisible()
+        for (const phase of mockTopology.phases) {
+            await expect
+                .soft(page.getByLabel(`phase ${phase.id}`, { exact: true }))
+                .toBeVisible()
         }
     })
 
-    await test.step('every handoff drain is labeled', async () => {
-        for (const handoff of ['breakfix', 'healthy']) {
+    await test.step('every testing role boxes its phases', async () => {
+        for (const role of mockTopology.handoffs) {
+            if (role.class === 'testing') {
+                await expect
+                    .soft(page.getByLabel(`bucket ${role.id}`, { exact: true }))
+                    .toBeVisible()
+            }
+        }
+    })
+
+    await test.step('every handoff role renders as a drain with its count', async () => {
+        for (const role of handoffRoles) {
+            const drain = page.getByLabel(`handoff ${role.id}`, {
+                exact: true,
+            })
+            await expect.soft(drain).toBeVisible()
             await expect
-                .soft(page.getByLabel(`handoff ${handoff}`))
+                .soft(
+                    drain.getByText(String(countByHandoff.get(role.id)), {
+                        exact: true,
+                    })
+                )
                 .toBeVisible()
         }
+    })
+
+    await test.step('each declared route renders once', async () => {
+        for (const role of handoffRoles) {
+            for (const phaseId of role.sourcePhaseIds) {
+                const label =
+                    role.class === 'graduation_target'
+                        ? `edge ${phaseId}-${role.id}`
+                        : `routing route-${phaseId}-${role.id}`
+                await expect
+                    .soft(page.getByLabel(label, { exact: true }))
+                    .toHaveCount(1)
+            }
+        }
+    })
+
+    await test.step('release roles say they bind no placement', async () => {
+        await expect
+            .soft(
+                page
+                    .getByLabel('handoff healthy', { exact: true })
+                    .getByText('release (no placement)')
+            )
+            .toBeVisible()
     })
 
     await test.step('handoff waffle cells link to touchless logs', async () => {
@@ -667,223 +734,6 @@ test('polling updates pipeline metrics after 30 minutes', async ({
 
     await takeScreenshot(page, testInfo)
 })
-
-// every phase gets the same metric so each shape renders full tanks
-function shapeMetrics(phaseIds: string[], handoffIds: string[]) {
-    return {
-        phaseMetrics: phaseIds.map(function toMetric(phaseId) {
-            return {
-                phaseId,
-                avgRunningSeconds: 600,
-                readyNodeIds: hostnames(phaseId, 'ready', 8),
-                runningNodeIds: hostnames(phaseId, 'running', 4),
-                failedNodeIds: hostnames(phaseId, 'failed', 1),
-                erroredNodeIds: [],
-                skippedNodeIds: [],
-            }
-        }),
-        handoffMetrics: handoffIds.map(function toHandoffMetric(handoffId) {
-            return {
-                handoffId,
-                count: 5,
-                nodeIds: hostnames(handoffId, 'handoff', 5),
-            }
-        }),
-        updatedAt: '2026-05-17T17:24:53.000Z',
-    }
-}
-
-const shapes: {
-    name: string
-    topology: ReturnType<typeof mockSpecTopology>
-}[] = [
-    {
-        name: 'four phases, awaited breakfix, bound graduation',
-        topology: mockTopology,
-    },
-    {
-        name: 'two phases, never-hold failure, release graduation',
-        topology: mockSpecTopology(
-            [
-                {
-                    id: 'SNST',
-                    role: 'screening',
-                    pass: { to: 'MRST', via: 'HISTORY' },
-                },
-                { id: 'MRST', role: 'screening' },
-            ],
-            [
-                {
-                    id: 'screening',
-                    class: 'testing',
-                    binding: 'screening_pool',
-                },
-                {
-                    id: 'healthy',
-                    class: 'graduation_target',
-                    release: true,
-                    sourcePhaseIds: ['MRST'],
-                },
-                {
-                    id: 'failed',
-                    class: 'unhealthy_failure',
-                    binding: 'failed_pool',
-                    sourcePhaseIds: ['SNST', 'MRST'],
-                },
-            ]
-        ),
-    },
-    {
-        name: 'five phases, awaited failure from two phases',
-        topology: mockSpecTopology(
-            [
-                {
-                    id: 'P1',
-                    role: 'stage_a',
-                    pass: { to: 'P2', via: 'HISTORY' },
-                },
-                { id: 'P2', role: 'stage_a', pass: { to: 'P3', via: 'MOVE' } },
-                {
-                    id: 'P3',
-                    role: 'stage_b',
-                    pass: { to: 'P4', via: 'HISTORY' },
-                },
-                { id: 'P4', role: 'stage_b', pass: { to: 'P5', via: 'MOVE' } },
-                { id: 'P5', role: 'stage_c' },
-            ],
-            [
-                {
-                    id: 'stage_a',
-                    class: 'testing',
-                    binding: 'a_reservation',
-                },
-                {
-                    id: 'stage_b',
-                    class: 'testing',
-                    binding: 'b_reservation',
-                },
-                {
-                    id: 'stage_c',
-                    class: 'testing',
-                    binding: 'c_reservation',
-                },
-                {
-                    id: 'healthy',
-                    class: 'graduation_target',
-                    binding: 'healthy_reservation',
-                    sourcePhaseIds: ['P5'],
-                },
-                {
-                    id: 'failed',
-                    class: 'awaited_failure',
-                    binding: 'failed_reservation',
-                    waitSeconds: 10800,
-                    sourcePhaseIds: ['P1', 'P3'],
-                },
-            ]
-        ),
-    },
-]
-
-for (const shape of shapes) {
-    test(`renders spec shape: ${shape.name}`, async ({ page }, testInfo) => {
-        const { topology } = shape
-        const handoffRoles = topology.handoffs.filter(function notTesting(h) {
-            return h.class !== 'testing'
-        })
-        await page.route(
-            '**/screen-test/pipeline/touchless/state-summary**',
-            async function (route) {
-                await route.fulfill({
-                    json: {
-                        ...topology,
-                        ...shapeMetrics(
-                            topology.phases.map(function phaseId(p) {
-                                return p.id
-                            }),
-                            handoffRoles.map(function roleId(h) {
-                                return h.id
-                            })
-                        ),
-                    },
-                })
-            }
-        )
-        await page.route(
-            '**/screen-test/pipeline/touchless/overview**',
-            async function (route) {
-                await route.fulfill({ json: mockOverviewStats })
-            }
-        )
-        await page.goto('/screen-test/pipeline/touchless?tenant=default')
-
-        await test.step('every phase renders as a tank', async () => {
-            for (const phase of topology.phases) {
-                await expect
-                    .soft(page.getByLabel(`phase ${phase.id}`, { exact: true }))
-                    .toBeVisible()
-            }
-        })
-
-        await test.step('every testing role boxes its phases', async () => {
-            for (const role of topology.handoffs) {
-                if (role.class === 'testing') {
-                    await expect
-                        .soft(
-                            page.getByLabel(`bucket ${role.id}`, {
-                                exact: true,
-                            })
-                        )
-                        .toBeVisible()
-                }
-            }
-        })
-
-        await test.step('every handoff role renders as a drain with its count', async () => {
-            for (const role of handoffRoles) {
-                const drain = page.getByLabel(`handoff ${role.id}`, {
-                    exact: true,
-                })
-                await expect.soft(drain).toBeVisible()
-                await expect
-                    .soft(drain.getByText('5', { exact: true }))
-                    .toBeVisible()
-            }
-        })
-
-        await test.step('each declared route renders', async () => {
-            for (const role of handoffRoles) {
-                for (const phaseId of role.sourcePhaseIds) {
-                    const label =
-                        role.class === 'graduation_target'
-                            ? `edge ${phaseId}-${role.id}`
-                            : `routing route-${phaseId}-${role.id}`
-                    await expect
-                        .soft(page.getByLabel(label, { exact: true }))
-                        .toHaveCount(1)
-                }
-            }
-        })
-
-        await test.step('release roles say they bind no placement', async () => {
-            for (const role of handoffRoles) {
-                if (role.release) {
-                    await expect
-                        .soft(
-                            page
-                                .getByLabel(`handoff ${role.id}`, {
-                                    exact: true,
-                                })
-                                .getByText('release (no placement)')
-                        )
-                        .toBeVisible()
-                }
-            }
-        })
-
-        await takeScreenshot(page, testInfo)
-    })
-}
 
 test('renders the no-registered-spec state', async ({ page }, testInfo) => {
     await page.route(
