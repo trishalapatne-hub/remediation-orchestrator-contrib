@@ -174,6 +174,7 @@ function mockSpecTopology(phases: MockPhase[], roles: MockRole[]) {
         })
     )
     return {
+        touchlessConfigured: true,
         specRegistered: true,
         pipeline: 'e2e_touchless_pipeline',
         phases: phases.map(function toPhase(phase, index) {
@@ -741,6 +742,7 @@ test('renders the no-registered-spec state', async ({ page }, testInfo) => {
         async function (route) {
             await route.fulfill({
                 json: {
+                    touchlessConfigured: true,
                     specRegistered: false,
                     pipeline: '',
                     phases: [],

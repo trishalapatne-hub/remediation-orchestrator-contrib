@@ -118,6 +118,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
+		screentestMod.setTouchlessPlatform(cfg.Platform)
 		registryMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
 		if err != nil {
 			return nil, err

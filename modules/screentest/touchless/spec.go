@@ -41,12 +41,6 @@ var (
 // the spec's platform block; identity is not resolved here, so a spec loads
 // without a registered identity
 func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, error) {
-	return parseSpec(raw, platform, parsePlatformBlock)
-}
-
-// parseSpec is parsePipelineSpec with the platform block's parse chosen
-// explicitly, so only a reader with no wired platform skips it
-func parseSpec(raw map[string]any, platform string, block platformBlock) (*pipelineSpec, error) {
 	if err := rejectUnknownKeys(raw, rootSpecKeys, "pipeline spec"); err != nil {
 		return nil, err
 	}
@@ -114,7 +108,7 @@ func parseSpec(raw map[string]any, platform string, block platformBlock) (*pipel
 	}
 	// bindings parse last: coverage validates against the role set every
 	// earlier step derived
-	if spec.bindings, err = parseBindings(raw, spec, platform, block); err != nil {
+	if spec.bindings, err = parseBindings(raw, spec, platform); err != nil {
 		return nil, err
 	}
 	return spec, nil

@@ -34,6 +34,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -142,6 +143,7 @@ func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
 		slurmProvider:        &mockSlurmProvider{},
 		nodeRegistryProvider: nodeRegistryProvider,
 	}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 
@@ -590,6 +592,7 @@ func TestHandleTouchlessPipelineStateSummaryWithoutSlurmProvider(t *testing.T) {
 		pool:                 pool,
 		nodeRegistryProvider: nodeRegistryProvider,
 	}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	got := getTouchlessPipelineStateSummary(t, ctx, m)
 
 	for _, phase := range got.Phases {
@@ -623,6 +626,7 @@ func TestHandleTouchlessPipelineStateSummaryWithoutRegisteredSpec(t *testing.T) 
 		slurmProvider:        &mockSlurmProvider{},
 		nodeRegistryProvider: newMockNodeRegistryProvider(),
 	}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	got := getTouchlessPipelineStateSummary(t, ctx, m)
 	if got.SpecRegistered || got.Pipeline != "" || len(got.Phases) != 0 || len(got.Edges) != 0 || len(got.Handoffs) != 0 || len(got.HandoffMetrics) != 0 {
 		t.Fatalf("response = %+v, want an explicitly unregistered, empty response", got)
@@ -640,6 +644,7 @@ func TestHandleTouchlessPipelineStateSummaryRefusesASpecTheParserRefuses(t *test
 	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 
 	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	m.handleTouchlessPipelineStateSummary(rec, req)
@@ -657,6 +662,7 @@ func TestHandleTouchlessPipelineOverviewFollowsTheRegisteredSpec(t *testing.T) {
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 	m := &Module{logger: slogt.New(t), pool: pool}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	overview := func() string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/overview", nil).WithContext(ctx)
@@ -675,6 +681,29 @@ func TestHandleTouchlessPipelineOverviewFollowsTheRegisteredSpec(t *testing.T) {
 	var stats pipeline.PipelineOverviewStats
 	if err := json.Unmarshal([]byte(overview()), &stats); err != nil {
 		t.Fatalf("decode overview: %v", err)
+	}
+}
+
+// A tenant with no touchless module can never register a spec, so the page
+// answers "not configured" without reading or parsing one: the registered spec
+// here would be refused by the parser
+func TestHandleTouchlessPipelineWithoutTouchlessConfigured(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, map[string]any{"name": "e2e_touchless_pipeline"})
+	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
+
+	got := getTouchlessPipelineStateSummary(t, ctx, m)
+	if got.TouchlessConfigured || got.SpecRegistered || len(got.Phases) != 0 {
+		t.Fatalf("response = %+v, want an unconfigured, empty response", got)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/overview", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	m.handleTouchlessPipelineOverview(rec, req)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("overview = %d %s, want 200 null", rec.Code, rec.Body.String())
 	}
 }
 

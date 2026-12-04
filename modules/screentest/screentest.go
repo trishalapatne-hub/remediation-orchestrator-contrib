@@ -834,6 +834,9 @@ type Module struct {
 	nodeRegistryProvider        NodeRegistryProvider
 	nicoProvider                NicoProvider
 	nodePresenceProvider        NodePresenceProvider
+	// touchlessPlatform is the platform the tenant's touchless module runs on,
+	// empty when touchless is not configured; set by setTouchlessPlatform
+	touchlessPlatform string
 
 	kg                     knowledge.Graph
 	slackSender            SlackSender

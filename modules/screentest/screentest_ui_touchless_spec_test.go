@@ -205,7 +205,7 @@ func TestTouchlessTopology(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			shape, err := touchless.ResolveRegisteredSpec(encoded, "")
+			shape, err := touchless.ResolveRegisteredSpec(encoded, touchless.PlatformSlurm)
 			if err != nil {
 				t.Fatalf("ResolveRegisteredSpec: %v", err)
 			}

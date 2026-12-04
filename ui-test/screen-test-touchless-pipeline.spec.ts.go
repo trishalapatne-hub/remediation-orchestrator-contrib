@@ -47,6 +47,10 @@ func init() {
 			integration.WithModuleConfig("screentest", `max_parallel_tests = 2
 validation_timeout = "180s"`),
 			integration.WithModuleConfig("noderegistry", ``),
+			integration.WithModuleConfig("history", ``),
+			// the page parses the registered spec on the tenant's touchless
+			// platform, so the reconciliation test needs a slurm pipeline
+			integration.WithModuleConfig("touchless", `platform = "slurm"`),
 			integration.WithModuleConfig("slurm", `
 sync_interval = "5m"
 breakfix_batch_size = 5

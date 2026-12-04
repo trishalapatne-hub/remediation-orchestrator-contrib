@@ -20,18 +20,30 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
-// touchlessSpecShape resolves the spec the touchless scope ticks with;
-// registered is false while no tick has registered one
+// touchlessSpecShape resolves the spec the touchless scope ticks with, on the
+// tenant's touchless platform, exactly as a tick loads it; registered is false
+// while no tick has registered one, which is always so on a tenant with no
+// touchless module, so that case reads nothing
 func (m *Module) touchlessSpecShape(ctx context.Context) (touchless.SpecShape, bool, error) {
+	if m.touchlessPlatform == "" {
+		return touchless.SpecShape{}, false, nil
+	}
 	encoded, err := pipeline.ReadRegisteredSpec(ctx, m.pool, pipeline.TouchlessPipelineScope())
 	if err != nil || encoded == nil {
 		return touchless.SpecShape{}, false, err
 	}
-	shape, err := touchless.ResolveRegisteredSpec(encoded, "")
+	shape, err := touchless.ResolveRegisteredSpec(encoded, m.touchlessPlatform)
 	if err != nil {
 		return touchless.SpecShape{}, false, fmt.Errorf("resolve touchless pipeline spec: %w", err)
 	}
 	return shape, true, nil
+}
+
+// setTouchlessPlatform records the platform the tenant's touchless module is
+// configured for, once at tenant load, so the pipeline page parses the spec
+// exactly as the tenant's ticks do
+func (m *Module) setTouchlessPlatform(platform string) {
+	m.touchlessPlatform = platform
 }
 
 // touchlessVerifiedPhaseReservations is shape's phase reservations when a slurm
@@ -83,6 +95,9 @@ func (m *Module) handleTouchlessPipelineGraph(w http.ResponseWriter, r *http.Req
 }
 
 type touchlessPipelineStateSummaryResponse struct {
+	// TouchlessConfigured is false on a tenant with no touchless module, where
+	// no tick can ever register a spec
+	TouchlessConfigured bool `json:"touchlessConfigured"`
 	// SpecRegistered is false while no tick has registered the scope's spec;
 	// the page then has no topology to draw and every other field is empty
 	SpecRegistered bool   `json:"specRegistered"`
@@ -172,10 +187,11 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 	}
 	if !registered {
 		writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
-			touchlessTopology: emptyTouchlessTopology(),
-			PhaseMetrics:      []touchlessPhaseMetrics{},
-			HandoffMetrics:    []touchlessHandoffMetrics{},
-			UpdatedAt:         time.Now().UTC().Format(time.RFC3339),
+			TouchlessConfigured: m.touchlessPlatform != "",
+			touchlessTopology:   emptyTouchlessTopology(),
+			PhaseMetrics:        []touchlessPhaseMetrics{},
+			HandoffMetrics:      []touchlessHandoffMetrics{},
+			UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
 		})
 		return
 	}
@@ -280,12 +296,13 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 	}
 
 	writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
-		SpecRegistered:    true,
-		Pipeline:          shape.Name,
-		touchlessTopology: topology,
-		PhaseMetrics:      phaseMetrics,
-		HandoffMetrics:    handoffMetrics,
-		UpdatedAt:         time.Now().UTC().Format(time.RFC3339),
+		TouchlessConfigured: true,
+		SpecRegistered:      true,
+		Pipeline:            shape.Name,
+		touchlessTopology:   topology,
+		PhaseMetrics:        phaseMetrics,
+		HandoffMetrics:      handoffMetrics,
+		UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

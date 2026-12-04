@@ -42,6 +42,13 @@ function touchlessLogHrefForMissing(): string {
 export function Page({ graph, overviewStats }: PageProps) {
     // the page draws only what the registered spec declares, so with none
     // there is nothing truthful to draw
+    if (!graph.touchlessConfigured) {
+        return (
+            <nve-alert status="accent" data-testid="touchless-not-configured">
+                Touchless is not configured on this tenant.
+            </nve-alert>
+        )
+    }
     if (!graph.specRegistered) {
         return (
             <nve-alert status="accent" data-testid="no-registered-spec">

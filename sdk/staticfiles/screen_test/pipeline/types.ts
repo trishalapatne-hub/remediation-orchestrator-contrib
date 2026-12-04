@@ -80,6 +80,8 @@ export type PipelineOverviewStats = {
 }
 
 export type PipelineGraphView = {
+    // false on a tenant with no touchless module, where no spec can register
+    touchlessConfigured: boolean
     // false while no tick has registered the pipeline's spec; there is then no
     // topology to draw
     specRegistered: boolean

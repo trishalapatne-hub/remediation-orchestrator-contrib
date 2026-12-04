@@ -58,10 +58,8 @@ type SpecShapeRole struct {
 	Release bool
 }
 
-// ResolveRegisteredSpec parses a spec as pipeline.EncodeSpec recorded it, with
-// the parser a tick loads it with. platform is the wired platform, whose block
-// is then parsed as at tick time; a reader with none passes "" and the block is
-// admitted unparsed, since the shape does not depend on it
+// ResolveRegisteredSpec parses a spec as pipeline.EncodeSpec recorded it,
+// exactly as a tick on the wired platform loads it
 //
 //workflowcheck:ignore copies a map and ranges sorted role names; no order is observable in the result
 func ResolveRegisteredSpec(encoded []byte, platform string) (SpecShape, error) {
@@ -69,11 +67,7 @@ func ResolveRegisteredSpec(encoded []byte, platform string) (SpecShape, error) {
 	if err := json.Unmarshal(encoded, &raw); err != nil {
 		return SpecShape{}, fmt.Errorf("decode registered spec: %w", err)
 	}
-	block := parsePlatformBlock
-	if platform == "" {
-		block = skipPlatformBlock
-	}
-	spec, err := parseSpec(raw, platform, block)
+	spec, err := parsePipelineSpec(raw, platform)
 	if err != nil {
 		return SpecShape{}, err
 	}
