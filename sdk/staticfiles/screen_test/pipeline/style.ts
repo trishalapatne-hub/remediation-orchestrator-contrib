@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { HandoffKind } from './types'
+import type { RoleClass } from './types'
 import type { RoutingArrowKind } from './layout'
 
 // Semantic color tokens used by every renderer component. Each falls back to a
@@ -32,16 +32,16 @@ export const tankStyle = {
     cellSkipped: colors.statusIgnored,
 } as const
 
-export const handoffColor: Record<HandoffKind, string> = {
-    BREAKFIX: colors.breakfix,
-    UNHEALTHY: colors.unhealthy,
-    HEALTHY: colors.healthy,
+export const handoffColor: Record<RoleClass, string> = {
+    testing: colors.textMuted,
+    graduation_target: colors.healthy,
+    awaited_failure: colors.breakfix,
+    unhealthy_failure: colors.unhealthy,
 }
 
 export const routingColor: Record<RoutingArrowKind, string> = {
-    TO_BREAKFIX: colors.breakfix,
-    TO_UNHEALTHY: colors.unhealthy,
-    BREAKFIX_TO_BUCKET: colors.textMuted,
+    awaited_failure: colors.breakfix,
+    unhealthy_failure: colors.unhealthy,
 }
 
 // Shared visual constants. Numbers that appear in both the live canvas and the

@@ -52,12 +52,25 @@ func (b pipelineBindings) delivery(role string) (placement string, release bool,
 	return b.roleBindings[role], b.releaseRoles[role], nil
 }
 
+// platformBlock says whether a parse reads the wired platform's block. Only a
+// reader with no platform wired skips it; the engine always parses it
+type platformBlock bool
+
+const (
+	parsePlatformBlock platformBlock = true
+	skipPlatformBlock  platformBlock = false
+)
+
 // parseBindings checks the spec's bindings against the spec's own roles: both
 // are declared in the spec, so full coverage is decidable at load. Only the
-// wired platform's block is admitted, parsed by that platform's registry entry
-func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pipelineBindings, error) {
+// wired platform's block is admitted, parsed by that platform's registry entry;
+// a skipped block admits any registered platform's block unparsed
+func parseBindings(raw map[string]any, spec *pipelineSpec, platform string, block platformBlock) (pipelineBindings, error) {
 	entry, registered := platforms[platform]
-	if !registered {
+	platformKeys := []string{platform}
+	if block == skipPlatformBlock {
+		platformKeys = slices.Sorted(maps.Keys(platforms))
+	} else if !registered {
 		return pipelineBindings{}, fmt.Errorf("pipeline spec %s: wired platform %q has no registry entry", spec.Name, platform)
 	}
 	entries, _, err := optionalDict(raw, "bindings", fmt.Sprintf("pipeline spec %s", spec.Name))
@@ -65,7 +78,7 @@ func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pip
 		return pipelineBindings{}, err
 	}
 	context := fmt.Sprintf("pipeline spec %s: bindings", spec.Name)
-	if err = rejectUnknownKeys(entries, append(slices.Clone(sharedBindingsKeys), platform), context); err != nil {
+	if err = rejectUnknownKeys(entries, append(slices.Clone(sharedBindingsKeys), platformKeys...), context); err != nil {
 		return pipelineBindings{}, err
 	}
 	b := pipelineBindings{}
@@ -106,11 +119,14 @@ func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pip
 		}
 		b.checkBCM = on
 	}
-	block, _, err := optionalDict(entries, platform, context)
+	if block == skipPlatformBlock {
+		return b, nil
+	}
+	platformEntries, _, err := optionalDict(entries, platform, context)
 	if err != nil {
 		return pipelineBindings{}, err
 	}
-	if b.platform, err = entry.parseBindings(block, spec.Name, b); err != nil {
+	if b.platform, err = entry.parseBindings(platformEntries, spec.Name, b); err != nil {
 		return pipelineBindings{}, err
 	}
 	return b, nil

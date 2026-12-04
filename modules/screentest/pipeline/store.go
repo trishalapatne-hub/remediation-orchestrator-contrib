@@ -896,8 +896,11 @@ type PhaseActivityInfo struct {
 	AvgRunningSeconds        float64  `db:"avg_running_seconds"`
 }
 
+// HandoffStateInfo is one handoff's nodes: those delivered to ToReservation,
+// or, when that is empty, to a release role by ReleaseTransition
 type HandoffStateInfo struct {
-	TransitionType    NodeTransitionType `db:"transition_type" json:"transition_type"`
+	ToReservation     string             `db:"to_reservation" json:"to_reservation"`
+	ReleaseTransition NodeTransitionType `db:"release_transition" json:"release_transition"`
 	Hostnames         []string           `db:"hostnames" json:"hostnames"`
 	DatacenterNodeIDs []string           `db:"datacenter_node_ids" json:"datacenter_node_ids"`
 }
@@ -2214,6 +2217,9 @@ type GetPipelineOverviewStatsArgs struct {
 	// Optional; see GetPhaseActivityInfo. Non-empty gates in_pipeline_count/running on live
 	// placement too, so this stat can't drift the same way Ready used to.
 	Reservations PhaseReservations
+	// EntryPhase is the pipeline's first phase, where cycle time starts; required,
+	// since the pipeline's phases come from its spec
+	EntryPhase PhaseType
 }
 
 // shortWindow and longWindow define the two aggregation windows for the pipeline overview bar.
@@ -2240,6 +2246,9 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	if validateErr := args.Scope.Validate(); validateErr != nil {
 		return nil, fmt.Errorf("get pipeline overview stats: %w", validateErr)
 	}
+	if args.EntryPhase == "" {
+		return nil, fmt.Errorf("get pipeline overview stats: no entry phase to measure cycle time from")
+	}
 
 	cutoffShort := args.Now.Add(-shortWindow)
 	cutoffLong := args.Now.Add(-longWindow)
@@ -2250,7 +2259,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	// means exactly what the graph shows -- one classification and one placement check, not
 	// separately maintained copies.
 	//
-	// Cycle time uses the latest PHASE_STARTED(SNST) before each MOVED_TO_HEALTHY to
+	// Cycle time uses the latest PHASE_STARTED(entry phase) before each MOVED_TO_HEALTHY to
 	// handle nodes that reset and re-entered mid-pipeline.
 	phases, reservationNames := phaseReservationArgs(args.Reservations)
 	reservationsVerified := len(phases) > 0
@@ -2280,7 +2289,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND created_at     >= @cutoff_long
 		  ),
 
-		  -- Latest PHASE_STARTED(SNST) before each MOVED_TO_HEALTHY in the current long window.
+		  -- Latest PHASE_STARTED(entry phase) before each MOVED_TO_HEALTHY in the current long window.
 		  exits_long AS (
 		    SELECT datacenter_node_id, created_at AS completed_at
 		    FROM screentest_pipeline_node_transitions
@@ -2298,7 +2307,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND t.script_name        = @script_name
 		      AND t.entrypoint_name    = @entrypoint_name
 		      AND t.transition_type    = @t_phase_started
-		      AND t.phase              = @phase_snst
+		      AND t.phase              = @entry_phase
 		      AND t.created_at         < e.completed_at
 		    ORDER BY t.datacenter_node_id, e.completed_at, t.created_at DESC
 		  ),
@@ -2321,7 +2330,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND t.script_name        = @script_name
 		      AND t.entrypoint_name    = @entrypoint_name
 		      AND t.transition_type    = @t_phase_started
-		      AND t.phase              = @phase_snst
+		      AND t.phase              = @entry_phase
 		      AND t.created_at         < e.completed_at
 		    ORDER BY t.datacenter_node_id, e.completed_at, t.created_at DESC
 		  )
@@ -2369,7 +2378,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		"status_errored":            PhaseStatusErrored,
 		"status_skipped":            PhaseStatusSkipped,
 		"phase_none":                PhaseNone,
-		"phase_snst":                PhaseSNST,
+		"entry_phase":               args.EntryPhase,
 		"t_healthy":                 NodeTransitionMovedToHealthy,
 		"t_breakfix":                NodeTransitionRoutedToBreakfix,
 		"t_unhealthy":               NodeTransitionRoutedToUnhealthy,
@@ -2419,100 +2428,59 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	}, nil
 }
 
-// GetHandoffStateInfoBySlurmReservation returns the pipeline projection rows whose latest
-// transition points at a handoff reservation, requiring the node's recorded handoff
-// transition to agree with its slurm reservation placement. Only usable when the slurm
-// module is loaded and slurm_nodes_reservations is maintained; see
-// GetHandoffStateInfoByTransitionType for the slurm-less read path
-//
-// Callers that render live views should still verify the projected identities against the
-// current inventory.
-//
-// HandoffReservations names the slurm reservation backing each drain. Reservation names are
-// cluster-specific so callers supply them; empty fields skip that drain
-func GetHandoffStateInfoBySlurmReservation(ctx context.Context, db pgConn, scope PipelineScope, handoffs HandoffReservations) ([]HandoffStateInfo, error) {
-	tenantUUID, err := resolveTenantFromContext(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get handoff state info by slurm reservation: %w", err)
-	}
-	if validateErr := scope.Validate(); validateErr != nil {
-		return nil, fmt.Errorf("get handoff state info by slurm reservation: %w", validateErr)
-	}
-	transitionTypes, reservationNames := handoffReservationArgs(handoffs)
-	if len(transitionTypes) == 0 {
-		return []HandoffStateInfo{}, nil
-	}
-	query := `
-		WITH handoff_pairs AS (
-			SELECT
-				unnest(@transition_types::text[]) AS transition_type,
-				unnest(@reservation_names::text[]) AS reservation_name
-		)
-		SELECT
-			t.transition_type,
-			ARRAY_AGG(ns.hostname ORDER BY ns.hostname, ns.datacenter_node_id) AS hostnames,
-			ARRAY_AGG(ns.datacenter_node_id ORDER BY ns.hostname, ns.datacenter_node_id) AS datacenter_node_ids
-		FROM screentest_pipeline_node_state AS ns
-		JOIN screentest_pipeline_node_transitions AS t
-			ON t.id = ns.last_transition_id
-			AND t.tenant_uuid = ns.tenant_uuid
-		JOIN handoff_pairs AS hp ON hp.transition_type = t.transition_type::text
-		JOIN slurm_nodes_reservations AS snr
-			ON snr.node_id = ns.hostname
-			AND snr.reservation_name = hp.reservation_name
-			AND snr.tenant_uuid = @tenant_uuid
-		WHERE ns.tenant_uuid     = @tenant_uuid
-			AND ns.script_name     = @script_name
-			AND ns.entrypoint_name = @entrypoint_name
-			AND ns.hostname IS NOT NULL
-		GROUP BY t.transition_type
-	`
-	rows, err := db.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":       tenantUUID,
-		"script_name":       scope.ScriptName,
-		"entrypoint_name":   scope.EntrypointName,
-		"transition_types":  transitionTypes,
-		"reservation_names": reservationNames,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get handoff state info by slurm reservation: %w", err)
-	}
-	defer rows.Close()
-	stateInfo, err := pgx.CollectRows(rows, pgx.RowToStructByName[HandoffStateInfo])
-	if err != nil {
-		return nil, fmt.Errorf("failed to collect handoff state info by slurm reservation: %w", err)
-	}
-	return stateInfo, nil
+// GetHandoffStateInfoArgs names the handoffs to count: a node counts at the
+// handoff its last transition recorded delivering it to
+type GetHandoffStateInfoArgs struct {
+	Scope PipelineScope
+	// Bindings are the bound roles' bindings, matched against the binding the
+	// transition recorded in to_reservation
+	Bindings []string
+	// ReleaseTransitions are the transition types of deliveries to release
+	// roles: a release binds no placement, so its transition records no
+	// to_reservation and only its type says where the node went
+	ReleaseTransitions []NodeTransitionType
+	// VerifyPlacement also requires a bound handoff's node to still sit in
+	// that slurm reservation, so a node that left drops out instead of
+	// counting off its last record. Only meaningful when slurm_nodes_reservations
+	// is maintained
+	VerifyPlacement bool
 }
 
-// GetHandoffStateInfoByTransitionType buckets nodes into the three handoff types
-// (ROUTED_TO_BREAKFIX, ROUTED_TO_UNHEALTHY, MOVED_TO_HEALTHY) by their last recorded
-// transition alone, without the slurm_nodes_reservations membership join
+// GetHandoffStateInfo returns the pipeline projection rows whose last transition
+// delivered the node to one of args' handoffs, one row per binding
+// and one per release transition type
 //
-// Unlike GetHandoffStateInfoBySlurmReservation, which reports agreement between recorded intent and Slurm
-// placement, this reports recorded intent only: a node the pipeline routed to breakfix
-// stays in that bucket until its next recorded transition, whether or not anything
-// physically happened. This is the read path for deployments with no Slurm module loaded,
-// where slurm_nodes_reservations is not maintained and there is no second source of truth.
-//
-// Like the slurm variant, this returns raw projection rows; callers that render live views
-// still verify the projected identities against the current inventory.
-//
-// MOVED_TO_HEALTHY is terminal and the projection is scoped per pipeline, not per run, so
-// the healthy bucket accumulates every node the pipeline ever completed — across runs —
-// until a reset or re-entry rewrites the node's last transition. The slurm variant instead
-// drops a node once it leaves the healthy reservation.
-func GetHandoffStateInfoByTransitionType(ctx context.Context, db pgConn, scope PipelineScope) ([]HandoffStateInfo, error) {
+// Callers that render live views should still verify the projected identities
+// against the current inventory
+func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInfoArgs) ([]HandoffStateInfo, error) {
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("get handoff state info: %w", err)
 	}
-	if validateErr := scope.Validate(); validateErr != nil {
-		return nil, fmt.Errorf("get handoff state info by transition type: %w", validateErr)
+	if validateErr := args.Scope.Validate(); validateErr != nil {
+		return nil, fmt.Errorf("get handoff state info: %w", validateErr)
+	}
+	if len(args.Bindings) == 0 && len(args.ReleaseTransitions) == 0 {
+		return []HandoffStateInfo{}, nil
+	}
+	releaseTransitions := make([]string, 0, len(args.ReleaseTransitions))
+	for _, transition := range args.ReleaseTransitions {
+		releaseTransitions = append(releaseTransitions, string(transition))
+	}
+	placement := ""
+	if args.VerifyPlacement {
+		placement = `
+			AND (t.to_reservation IS NULL OR EXISTS (
+				SELECT 1 FROM slurm_nodes_reservations AS snr
+				WHERE snr.tenant_uuid = @tenant_uuid
+					AND snr.node_id = ns.hostname
+					AND snr.reservation_name = t.to_reservation
+			))`
 	}
 	query := `
 		SELECT
-			t.transition_type,
+			COALESCE(t.to_reservation, '') AS to_reservation,
+			CASE WHEN t.to_reservation IS NULL THEN t.transition_type::text ELSE '' END AS release_transition,
 			ARRAY_AGG(ns.hostname ORDER BY ns.hostname, ns.datacenter_node_id) AS hostnames,
 			ARRAY_AGG(ns.datacenter_node_id ORDER BY ns.hostname, ns.datacenter_node_id) AS datacenter_node_ids
 		FROM screentest_pipeline_node_state AS ns
@@ -2523,27 +2491,25 @@ func GetHandoffStateInfoByTransitionType(ctx context.Context, db pgConn, scope P
 			AND ns.script_name     = @script_name
 			AND ns.entrypoint_name = @entrypoint_name
 			AND ns.hostname IS NOT NULL
-			AND t.transition_type::text = ANY(@transition_types::text[])
-		GROUP BY t.transition_type
+			AND (t.to_reservation = ANY(@bindings::text[])
+				OR (t.to_reservation IS NULL AND t.transition_type::text = ANY(@release_transitions::text[])))` + placement + `
+		GROUP BY 1, 2
+		ORDER BY 1, 2
 	`
-	transitionTypes := []string{
-		string(NodeTransitionRoutedToBreakfix),
-		string(NodeTransitionRoutedToUnhealthy),
-		string(NodeTransitionMovedToHealthy),
-	}
 	rows, err := db.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":      tenantUUID,
-		"script_name":      scope.ScriptName,
-		"entrypoint_name":  scope.EntrypointName,
-		"transition_types": transitionTypes,
+		"tenant_uuid":         tenantUUID,
+		"script_name":         args.Scope.ScriptName,
+		"entrypoint_name":     args.Scope.EntrypointName,
+		"bindings":            args.Bindings,
+		"release_transitions": releaseTransitions,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("failed to get handoff state info: %w", err)
 	}
 	defer rows.Close()
 	stateInfo, err := pgx.CollectRows(rows, pgx.RowToStructByName[HandoffStateInfo])
 	if err != nil {
-		return nil, fmt.Errorf("failed to collect handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("failed to collect handoff state info: %w", err)
 	}
 	return stateInfo, nil
 }
@@ -3122,30 +3088,6 @@ func validateTransitionAndStateFields(transitionArgs NodeTransitionArgs, stateAr
 		return fmt.Errorf("invalid state.next_step: invalid phase: %q", stateArgs.NextStep)
 	}
 	return nil
-}
-
-// handoffReservationArgs emits parallel (transition_type, reservation_name) arrays from the
-// HandoffReservations struct, one entry per non-empty field. Empty reservation strings are
-// skipped so callers can opt out of a drain by leaving the field zero
-func handoffReservationArgs(hr HandoffReservations) ([]string, []string) {
-	pairs := []struct {
-		transitionType  NodeTransitionType
-		reservationName string
-	}{
-		{NodeTransitionRoutedToBreakfix, hr.Breakfix},
-		{NodeTransitionRoutedToUnhealthy, hr.Unhealthy},
-		{NodeTransitionMovedToHealthy, hr.Healthy},
-	}
-	transitionTypes := make([]string, 0, len(pairs))
-	reservationNames := make([]string, 0, len(pairs))
-	for _, p := range pairs {
-		if p.reservationName == "" {
-			continue
-		}
-		transitionTypes = append(transitionTypes, string(p.transitionType))
-		reservationNames = append(reservationNames, p.reservationName)
-	}
-	return transitionTypes, reservationNames
 }
 
 // phaseReservationArgs converts a PhaseReservations map into parallel arrays for the SQL

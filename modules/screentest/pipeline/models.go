@@ -301,14 +301,6 @@ type NodeState struct {
 	UpdatedAt                        time.Time       `db:"updated_at" json:"updated_at"`
 }
 
-// HandoffReservations names the slurm reservation backing each terminal handoff drain
-// Empty fields are skipped by readers
-type HandoffReservations struct {
-	Breakfix  string
-	Unhealthy string // used for failed node handoff
-	Healthy   string // used for healthy node handoff, approved for prod handoff
-}
-
 // PhaseReservations names the slurm reservation backing each pipeline phase. Phases sharing
 // one reservation (e.g. SNST and MNST) map to the same name; a phase absent or mapped to ""
 // is skipped.

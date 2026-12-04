@@ -21,11 +21,7 @@ type PipelineCanvasProps = {
     nodeHrefFromHostname?: (hostname: string) => string
 }
 
-const ARROW_KINDS: RoutingArrowKind[] = [
-    'TO_BREAKFIX',
-    'TO_UNHEALTHY',
-    'BREAKFIX_TO_BUCKET',
-]
+const ARROW_KINDS: RoutingArrowKind[] = ['awaited_failure', 'unhealthy_failure']
 
 const MARKER = {
     viewBox: '0 0 10 10',
@@ -94,7 +90,7 @@ export function PipelineCanvas({
                 {layout.buckets.map(function renderBucket(bucket) {
                     return (
                         <Bucket
-                            key={`bucket-${bucket.reservationName}`}
+                            key={`bucket-${bucket.roleId}`}
                             layout={bucket}
                         />
                     )

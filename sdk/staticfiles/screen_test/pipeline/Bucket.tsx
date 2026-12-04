@@ -20,7 +20,7 @@ const STYLE = {
 
 export function Bucket({ layout }: BucketProps) {
     return (
-        <g aria-label={`bucket ${layout.reservationName}`}>
+        <g aria-label={`bucket ${layout.roleId}`}>
             <rect
                 x={layout.x}
                 y={layout.y}
@@ -40,7 +40,7 @@ export function Bucket({ layout }: BucketProps) {
                 fontSize={STYLE.labelFontSize}
                 fill={colors.textMuted}
             >
-                {layout.reservationName}
+                {layout.label}
             </text>
         </g>
     )

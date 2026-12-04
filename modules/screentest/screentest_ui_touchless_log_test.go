@@ -143,6 +143,8 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	// the reservations each phase is verified against come from the registered spec
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 
 	registerNode := func(datacenterNodeID, hostname string) {
@@ -158,7 +160,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	// Live-placed in the SNST/MNST reservation -> not missing.
 	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-live", "live-host",
 		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseSNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseSNST)
-	placeTouchlessNodesInSlurmReservation(t, ctx, pool, touchlessPipelineSNSTMNSTReservation, "live-host")
+	placeTouchlessNodesInSlurmReservation(t, ctx, pool, "screening_reservation", "live-host")
 	registerNode("dcn-live", "live-host")
 
 	// Registered (node-live) but never placed -> missing.

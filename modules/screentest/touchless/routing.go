@@ -196,7 +196,10 @@ func graduationActions(phase phaseSpec, node NodeRef, transition pipeline.NodeTr
 	if phase.Terminal() {
 		// the exit transition derives from the exit's kind (terminal); the
 		// status restates the graduating evidence
-		completionRecord := newRecordAction(phase.Name, nodes, pipeline.NodeTransitionMovedToHealthy, status, pipeline.ReasonCodeNone, "completed the pipeline at "+string(phase.Name))
+		// a finish-in-place completion records the same transition as a
+		// graduation, though its role stays a testing role
+		graduated, _ := deliveryTransition(roleClassGraduationTarget)
+		completionRecord := newRecordAction(phase.Name, nodes, graduated, status, pipeline.ReasonCodeNone, "completed the pipeline at "+string(phase.Name))
 		completionRecord.ToRole = phase.OnPassToGraduationRole
 		// a terminal to_role naming the phase's own role means "finish in
 		// place": the completion is recorded, nothing physically moves
@@ -295,13 +298,8 @@ func failureActions(phase phaseSpec, node NodeRef, shape recordShape, settlement
 	// remediation, an unhealthy one parts with it. The switch fails closed:
 	// load validation forbids testing roles and graduation targets here, and
 	// the derivation classes every failure destination as one of the two
-	var routedTransition pipeline.NodeTransitionType
-	switch route.destination.class {
-	case roleClassUnhealthyFailure:
-		routedTransition = pipeline.NodeTransitionRoutedToUnhealthy
-	case roleClassAwaitedFailure:
-		routedTransition = pipeline.NodeTransitionRoutedToBreakfix
-	default:
+	routedTransition, delivers := deliveryTransition(route.destination.class)
+	if !delivers || route.destination.class == roleClassGraduationTarget {
 		return nil, fmt.Errorf("failure destination %q resolved as class %q; refusing a producer bug", route.toRole, route.destination.class)
 	}
 
@@ -338,4 +336,28 @@ func underCapFailureRecord(phase phaseSpec, snapshot nodePhaseSnapshot, transiti
 		return nil, fmt.Errorf("node %s has no datacenter node id; refusing a producer bug", snapshot.Hostname)
 	}
 	return []PlannedAction{newRecordAction(phase.Name, []NodeRef{snapshot.NodeRef}, transition, status, pipeline.ReasonCodeNone, failedReason(phase))}, nil
+}
+
+// deliveryTransition is the transition a record delivering a node to a role of
+// class records: graduating, routing to an awaited destination (remediation is
+// handed the node) or to an unhealthy one (the pipeline parts with it). A
+// testing role takes no delivery
+func deliveryTransition(class roleClass) (pipeline.NodeTransitionType, bool) {
+	switch class {
+	case roleClassGraduationTarget:
+		return pipeline.NodeTransitionMovedToHealthy, true
+	case roleClassAwaitedFailure:
+		return pipeline.NodeTransitionRoutedToBreakfix, true
+	case roleClassUnhealthyFailure:
+		return pipeline.NodeTransitionRoutedToUnhealthy, true
+	default:
+		return "", false
+	}
+}
+
+// DeliveryTransition is deliveryTransition for a class named by its string
+// value, as SpecShapeRole.Class carries it, for readers that find a release
+// role's deliveries by transition type
+func DeliveryTransition(class string) (pipeline.NodeTransitionType, bool) {
+	return deliveryTransition(roleClass(class))
 }

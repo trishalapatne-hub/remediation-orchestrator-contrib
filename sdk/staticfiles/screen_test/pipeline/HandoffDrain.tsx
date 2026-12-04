@@ -24,11 +24,35 @@ const STYLE = {
     titleOffsetY: 20,
     chartOffsetY: 22,
     chartBottomPadding: 8,
-    reservationOffsetFromBottom: 6,
+    bindingOffsetFromBottom: 6,
     titleFontSize: 14,
     countFontSize: 16,
-    reservationFontSize: 9,
+    bindingFontSize: 9,
     emptyFontSize: 13,
+}
+
+function formatWait(seconds: number): string {
+    const hours = Math.floor(seconds / 3600)
+    const minutes = Math.floor((seconds % 3600) / 60)
+    if (hours === 0) {
+        return `${minutes}m`
+    }
+    return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`
+}
+
+// the footer says where the role's nodes sit and, for an awaited failure role,
+// how long the pipeline waits for them back
+function handoffFooter(handoff: HandoffNode): string {
+    const placement = handoff.release
+        ? 'release (no placement)'
+        : (handoff.binding ?? '')
+    let wait = ''
+    if (handoff.class === 'awaited_failure' && handoff.waitSeconds) {
+        wait = `waits ${formatWait(handoff.waitSeconds)}`
+    } else if (handoff.class === 'unhealthy_failure') {
+        wait = 'never waits'
+    }
+    return [wait, placement].filter(Boolean).join(' · ')
 }
 
 export function HandoffDrain({
@@ -42,7 +66,8 @@ export function HandoffDrain({
     const nodeIds = metric?.nodeIds ?? []
     const count = metric?.count ?? 0
     const clipId = `handoff-clip-${handoff.id}`
-    const color = handoffColor[handoff.kind]
+    const color = handoffColor[handoff.class]
+    const footer = handoffFooter(handoff)
     const chartX = layout.x + STYLE.paddingX
     const chartY = layout.y + STYLE.chartOffsetY
     const chartWidth = Math.max(0, layout.width - STYLE.paddingX * 2)
@@ -170,20 +195,16 @@ export function HandoffDrain({
                     </span>
                 )}
             </ChartTooltip>
-            {handoff.reservationName && (
+            {footer && (
                 <text
                     x={layout.x + STYLE.paddingX}
-                    y={
-                        layout.y +
-                        layout.height -
-                        STYLE.reservationOffsetFromBottom
-                    }
-                    fontSize={STYLE.reservationFontSize}
+                    y={layout.y + layout.height - STYLE.bindingOffsetFromBottom}
+                    fontSize={STYLE.bindingFontSize}
                     fill={colors.textMuted}
                     textLength={layout.width - STYLE.paddingX * 2}
                     lengthAdjust="spacingAndGlyphs"
                 >
-                    {handoff.reservationName}
+                    {footer}
                 </text>
             )}
         </g>

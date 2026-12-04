@@ -1,20 +1,26 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// some phases pick up nodes in the same reservation, others pick up nodes in a different reservation
-// so sometimes we need to move nodes to a different reservation to start the current phase
-export type EdgeRelationship = 'SAME_RESERVATION' | 'PHYSICAL_MOVE'
+// a phase's on_pass via: history keeps the node in its role, move relocates it
+// to the next phase's role
+export type EdgeRelationship = 'HISTORY' | 'MOVE'
 
-// nodes failed in a phase may be sent to breakfix or unhealthy
-// nodes went all the way through the pipeline are sent to healthy (it may skip some phases)
-export type HandoffKind = 'BREAKFIX' | 'UNHEALTHY' | 'HEALTHY'
+// a spec role's class, as the touchless spec parser classes it: phases run in a
+// testing role, a graduation target receives nodes that pass the terminal phase,
+// and a failure role either waits for its nodes back (awaited) or never does
+// (unhealthy)
+export type RoleClass =
+    'testing' | 'graduation_target' | 'awaited_failure' | 'unhealthy_failure'
 
 // a phase is a set of validation workflows that are run on a set of nodes
 // e.g. SNST phase has 3 validation workflows: snst_test_1, snst_test_2, snst_test_3
 export type PhaseNode = {
     id: string
     label: string
-    reservationName?: string
+    role: string
+    // the role's role_bindings value: a reservation on slurm, a node label
+    // value on kubernetes, a data hall on nico
+    binding?: string
     order: number
 }
 
@@ -25,14 +31,17 @@ export type PhaseEdge = {
     relationship: EdgeRelationship
 }
 
-// represents a handoff reservation (breakfix, unhealthy, healthy)
+// one spec role; sourcePhaseIds are the phases that route nodes to it
 export type HandoffNode = {
     id: string
     label: string
-    kind: HandoffKind
-    reservationName?: string
-    sourceId?: string // edge ID or phase ID this handoff drains from
-    targetId?: string // reservation name of the bucket this handoff returns nodes to
+    class: RoleClass
+    // the role's role_bindings value, absent on a release role
+    binding?: string
+    // a release role binds no placement: delivery clears the node's placements
+    release?: boolean
+    waitSeconds?: number
+    sourcePhaseIds: string[]
 }
 
 export type PhaseMetrics = {
@@ -71,7 +80,10 @@ export type PipelineOverviewStats = {
 }
 
 export type PipelineGraphView = {
-    pipeline: string // pipeline variant, e.g.: 'touchless', 'sniff'
+    // false while no tick has registered the pipeline's spec; there is then no
+    // topology to draw
+    specRegistered: boolean
+    pipeline: string // the registered spec's name
     phases: PhaseNode[]
     edges: PhaseEdge[]
     handoffs: HandoffNode[]

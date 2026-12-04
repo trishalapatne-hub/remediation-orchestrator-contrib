@@ -116,7 +116,7 @@ export function OverviewBar({ stats, missingLogHref }: OverviewBarProps) {
             <StatCard
                 id="cycle-time"
                 label="AVG CYCLE TIME"
-                tooltip={`Average time from a node entering SNST to completing the pipeline (moved to healthy), over the last ${longLabel}. Baseline is the prior ${longLabel}.`}
+                tooltip={`Average time from a node entering the pipeline's first phase to completing the pipeline (moved to healthy), over the last ${longLabel}. Baseline is the prior ${longLabel}.`}
                 primary={cycleTime}
                 secondary={`last ${longLabel} · baseline ${prevCycleTime}`}
             />

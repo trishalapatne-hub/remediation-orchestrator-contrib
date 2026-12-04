@@ -340,7 +340,13 @@ func touchlessLogSQL(ctx context.Context, req htmlutil.TableRequest, module *Mod
 	// uses (pipeline.GetPhaseActivityInfo), rather than the caller enumerating a capped,
 	// combined hostname list -- the log page owns the concept and always reflects the current
 	// set, flattened across every tracked phase.
-	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, module.touchlessPhaseReservations(ctx))
+	// is_missing verifies placement only once a spec names the phases' bindings
+	shape, _, err := module.touchlessSpecShape(ctx)
+	if err != nil {
+		return touchlessLogSQLParts{}, err
+	}
+	reservations := module.touchlessVerifiedPhaseReservations(shape)
+	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, reservations)
 	if missingErr != nil {
 		return touchlessLogSQLParts{}, fmt.Errorf("get phase activity info: %w", missingErr)
 	}

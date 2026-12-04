@@ -40,6 +40,17 @@ function touchlessLogHrefForMissing(): string {
 }
 
 export function Page({ graph, overviewStats }: PageProps) {
+    // the page draws only what the registered spec declares, so with none
+    // there is nothing truthful to draw
+    if (!graph.specRegistered) {
+        return (
+            <nve-alert status="accent" data-testid="no-registered-spec">
+                No registered spec for this pipeline yet. The page renders once
+                a pipeline tick registers its spec.
+            </nve-alert>
+        )
+    }
+
     // Missing is a pipeline-wide reconciliation concern, not a per-phase status like
     // ready/running/failed -- one combined link off the overview tile, not one per tank.
     const missingLogHref =
