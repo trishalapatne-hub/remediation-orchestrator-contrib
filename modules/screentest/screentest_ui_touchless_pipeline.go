@@ -46,12 +46,19 @@ func (m *Module) setTouchlessPlatform(platform string) {
 	m.touchlessPlatform = platform
 }
 
-// touchlessVerifiedPhaseReservations is shape's phase reservations when a slurm
-// provider is configured, since only slurm keeps the placement rows the reads
-// verify against, and nil otherwise -- shared so every read path verifies
-// against one mapping
+// touchlessChecksSlurmPlacement says whether the reads verify slurm placement:
+// only a pipeline running on slurm binds its roles to slurm reservations, and
+// another platform's bindings are not reservation names, however many modules
+// the deployment loads
+func (m *Module) touchlessChecksSlurmPlacement() bool {
+	return m.touchlessPlatform == touchless.PlatformSlurm
+}
+
+// touchlessVerifiedPhaseReservations is shape's phase reservations when the
+// reads verify slurm placement, and nil otherwise -- shared so every read path
+// verifies against one mapping
 func (m *Module) touchlessVerifiedPhaseReservations(shape touchless.SpecShape) pipeline.PhaseReservations {
-	if m.slurmProvider == nil {
+	if !m.touchlessChecksSlurmPlacement() {
 		return nil
 	}
 	return touchlessPhaseReservations(shape)
@@ -73,7 +80,7 @@ func (m *Module) handleTouchlessPipelineOverview(w http.ResponseWriter, r *http.
 			Scope:        pipeline.TouchlessPipelineScope(),
 			Now:          time.Now().UTC(),
 			Reservations: m.touchlessVerifiedPhaseReservations(shape),
-			// the parser keeps the spec's phases in declaration order
+			// the resolved phases are in walk order, so the first is the entry
 			EntryPhase: shape.Phases[0].Name,
 		})
 		if err != nil {
@@ -205,7 +212,7 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 
 	topology := touchlessTopologyOf(shape)
 	handoffArgs, rolesByDelivery := touchlessHandoffReads(scope, shape)
-	handoffArgs.VerifyPlacement = m.slurmProvider != nil
+	handoffArgs.VerifyPlacement = m.touchlessChecksSlurmPlacement()
 	handoffInfo, err := pipeline.GetHandoffStateInfo(r.Context(), m.pool, handoffArgs)
 	if err != nil {
 		m.logger.Error("get handoff state info", "err", err)

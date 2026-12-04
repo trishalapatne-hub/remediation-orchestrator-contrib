@@ -566,23 +566,27 @@ func assertTouchlessLogEnumMetadata(t *testing.T, name string, metadata map[stri
 	}
 }
 
-// With no slurmProvider nothing verifies placement, so a handoff counts at the
-// reservation its last transition recorded: an unhealthy routing into the failed
-// role's reservation counts there, and a release delivery counts at its release role
-func TestHandleTouchlessPipelineStateSummaryWithoutSlurmProvider(t *testing.T) {
+// Slurm placement is checked only for a pipeline on slurm: a kubernetes
+// pipeline's bindings are label values, so even with a slurm provider loaded
+// nothing is checked against slurm reservations, and a handoff counts at the
+// binding its last transition recorded -- an unhealthy routing into the failed
+// role's binding counts there, and a release delivery counts at its release role
+func TestHandleTouchlessPipelineStateSummaryOffSlurmChecksNoSlurmPlacement(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 
-	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, twoPhaseNeverHoldReleaseSpec())
+	spec := twoPhaseNeverHoldReleaseSpec()
+	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": "example.com/screentest"}
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 	failed := "failed_reservation"
 	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-unhealthy", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
 	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-graduated", pipeline.NodeTransitionMovedToHealthy, pipeline.PhaseMRST, nil)
 
 	// The live-inventory filter is node-registry backed, so it still applies
-	// without slurm: the projected node must be registered to survive it.
+	// off slurm: the projected node must be registered to survive it.
 	nodeRegistryProvider := newMockNodeRegistryProvider()
 	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-unhealthy-host", "dcn-unhealthy", noderegistry.SyncStatusCurrent)
 	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-graduated-host", "dcn-graduated", noderegistry.SyncStatusCurrent)
@@ -590,9 +594,10 @@ func TestHandleTouchlessPipelineStateSummaryWithoutSlurmProvider(t *testing.T) {
 	m := &Module{
 		logger:               slogt.New(t),
 		pool:                 pool,
+		slurmProvider:        &mockSlurmProvider{},
 		nodeRegistryProvider: nodeRegistryProvider,
 	}
-	m.setTouchlessPlatform(touchless.PlatformSlurm)
+	m.setTouchlessPlatform(touchless.PlatformKubernetes)
 	got := getTouchlessPipelineStateSummary(t, ctx, m)
 
 	for _, phase := range got.Phases {

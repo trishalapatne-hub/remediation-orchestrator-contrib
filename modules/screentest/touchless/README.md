@@ -45,7 +45,9 @@ engine (Starlark)              sequences the primitives
 ```
 
 types.go holds the shared vocabularies; config.go holds the per-cluster
-config and the platform registry.
+config and the platform registry. spec_shape.go is the read-only projection
+of a registered spec for readers outside the engine, such as the pipeline
+page: it parses with spec.go and plans nothing.
 
 Planners take no `workflow.Context` and import no Temporal SDK. They never
 touch the platform, the DB, or Temporal. Wrappers never make pipeline

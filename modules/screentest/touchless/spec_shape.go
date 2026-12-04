@@ -25,7 +25,9 @@ const (
 // them, for readers that draw the pipeline rather than run it
 type SpecShape struct {
 	Name string
-	// Phases are in declaration order
+	// Phases are in walk order, whatever order the spec declares them in:
+	// Phases[0] is the entry phase a tick starts every node's walk from, and
+	// each phase's on_pass leads to the next
 	Phases []SpecShapePhase
 	// Roles are sorted by name
 	Roles []SpecShapeRole
@@ -71,8 +73,14 @@ func ResolveRegisteredSpec(encoded []byte, platform string) (SpecShape, error) {
 	if err != nil {
 		return SpecShape{}, err
 	}
+	entry, err := spec.entryPhase()
+	if err != nil {
+		return SpecShape{}, err
+	}
 	shape := SpecShape{Name: spec.Name}
-	for _, phase := range spec.Phases {
+	// the parser refuses specs with several chains or a phase owed by two, so
+	// the pass chain from the entry visits every phase once
+	for phase := entry; ; {
 		onFail := make(map[string]string, len(phase.OnFailEdges))
 		for level, edge := range phase.OnFailEdges {
 			onFail[level] = edge.ToRole
@@ -82,6 +90,12 @@ func ResolveRegisteredSpec(encoded []byte, platform string) (SpecShape, error) {
 			OnPassTo: phase.OnPassTo, OnPassVia: string(phase.OnPassMechanism),
 			OnPassToRole: phase.OnPassToGraduationRole, OnFail: onFail,
 		})
+		if phase.OnPassTo == "" {
+			break
+		}
+		if phase, err = spec.phaseByName(phase.OnPassTo); err != nil {
+			return SpecShape{}, err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(spec.roles)) {
 		record := spec.roles[name]

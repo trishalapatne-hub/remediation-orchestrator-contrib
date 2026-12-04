@@ -325,10 +325,12 @@ function derive(graph: PipelineGraphView, c: LayoutConfig): derived {
         graduationY +
         graduationCount * c.handoffHeight +
         Math.max(0, graduationCount - 1) * c.handoffGap
-    const rowBottom =
-        failureCount > 0
-            ? handoffY + c.handoffHeight
-            : Math.max(tankY + c.tankHeight, graduationBottom)
+    // a column of graduation targets can run below the failure row, so the
+    // canvas fits whichever reaches lower
+    const rowBottom = Math.max(
+        failureCount > 0 ? handoffY + c.handoffHeight : tankY + c.tankHeight,
+        graduationBottom
+    )
     const canvasHeight = rowBottom + c.bucketPaddingBottom
 
     const lastTankRightX =

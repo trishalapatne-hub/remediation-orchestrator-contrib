@@ -66,3 +66,46 @@ func TestResolveRegisteredSpec(t *testing.T) {
 		t.Fatalf("shape =\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// Phases come back in walk order from the parser's walk root, so a spec
+// declaring a later phase first still starts where its nodes start
+func TestResolveRegisteredSpecFollowsThePassChain(t *testing.T) {
+	t.Parallel()
+	phase := func(name string, onPass map[string]any) map[string]any {
+		return map[string]any{
+			"name": name, "role": "screening", "on_pass": onPass, "suites": []any{name},
+			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"},
+		}
+	}
+	encoded, err := pipeline.EncodeSpec(map[string]any{
+		"name": "e2e_touchless_pipeline",
+		"suites": map[string]any{
+			"snst": map[string]any{"script_name": "screen.star", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "screen.star", "workflow_name": "mnst"},
+			"mrst": map[string]any{"script_name": "screen.star", "workflow_name": "mrst"},
+		},
+		"phases": []any{
+			phase("mrst", map[string]any{"to_role": "screening"}),
+			phase("snst", map[string]any{"to": "mnst", "via": "history"}),
+			phase("mnst", map[string]any{"to": "mrst", "via": "history"}),
+		},
+		"bindings": map[string]any{
+			"role_bindings":        map[string]any{"screening": "screentest"},
+			"notification_channel": "example-notifications",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveRegisteredSpec(encoded, PlatformSlurm)
+	if err != nil {
+		t.Fatalf("ResolveRegisteredSpec: %v", err)
+	}
+	order := make([]pipeline.PhaseType, 0, len(got.Phases))
+	for _, phase := range got.Phases {
+		order = append(order, phase.Name)
+	}
+	if !reflect.DeepEqual(order, []pipeline.PhaseType{"SNST", "MNST", "MRST"}) {
+		t.Fatalf("phases %v, want walk order SNST, MNST, MRST", order)
+	}
+}

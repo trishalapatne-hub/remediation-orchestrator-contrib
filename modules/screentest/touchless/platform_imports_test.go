@@ -135,7 +135,7 @@ var nonPlannerFiles = []string{
 	"module.go", "nico_adapter.go", "nico_bindings.go", "nico_classification.go", "nico_placement.go", "notifier.go", "printer.go", "recorder.go", "registry.go",
 	"screentest_module.go", "screentest_reads.go", "slurm_adapter.go",
 	"slurm_bindings.go", "slurm_classification.go", "slurm_placement.go", "operator_inputs.go",
-	"sim_assembly.go", "slurm_sim_api.go",
+	"sim_assembly.go", "slurm_sim_api.go", "spec_shape.go",
 	"tick.go", "types.go",
 }
 
