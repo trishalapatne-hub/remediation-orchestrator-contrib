@@ -2467,6 +2467,8 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 	for _, transition := range args.ReleaseTransitions {
 		releaseTransitions = append(releaseTransitions, string(transition))
 	}
+	// TODO: replace with one placement check per platform, shared with the
+	// phase reads; this clause only knows slurm reservations
 	placement := ""
 	if args.VerifyPlacement {
 		placement = `
